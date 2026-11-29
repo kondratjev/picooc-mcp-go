@@ -152,12 +152,43 @@ func TestSyncPaginationRolesAndPressure(t *testing.T) {
 }
 
 func TestRUDialect(t *testing.T) {
-	var hits int32
-	srv := fakePicooc(t, &hits)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/api/account/login", func(w http.ResponseWriter, r *http.Request) {
+		if err := r.ParseForm(); err != nil {
+			t.Fatal(err)
+		}
+		if r.PostForm.Get("os") != "android" || r.PostForm.Get("version") != "4.3.0" || r.PostForm.Get("appver") != "i4.2.0.1" {
+			t.Errorf("ru login params = %v", r.PostForm)
+		}
+		var payload map[string]any
+		_ = json.Unmarshal([]byte(r.PostForm.Get("reqData")), &payload)
+		req, _ := payload["req"].(map[string]any)
+		if req["app_version"] != "i4.3.0.1" || req["email"] != "user@example.com" {
+			t.Errorf("ru login payload = %v", req)
+		}
+		writeJSON(w, map[string]any{"code": 0, "resp": map[string]any{"user_id": "u1", "role_id": "r1"}})
+	})
+	for path, method := range map[string]string{
+		"/v1/api/bodyIndex/bodyIndexList":         "v1/api/bodyIndexList",
+		"/v1/api/bloodPressure/pressuresDataList": "v1/api/pressuresDataList",
+	} {
+		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
+			q := r.URL.Query()
+			if q.Get("method") != method || q.Get("os") != "android" {
+				t.Errorf("ru list params = %v", q)
+			}
+			var payload map[string]any
+			_ = json.Unmarshal([]byte(q.Get("reqData")), &payload)
+			if payload["request"] == nil {
+				t.Errorf("missing ru request payload: %v", payload)
+			}
+			writeJSON(w, map[string]any{"code": 0, "resp": map[string]any{"records": []any{}, "continue": false}})
+		})
+	}
+	srv := httptest.NewServer(mux)
 	defer srv.Close()
 	client := NewClient(Credentials{Email: "user@example.com", Password: "secret", Region: "ru", APIBase: srv.URL + "/v1/api", DeviceID: "DEV"})
-	// The fake server verifies the bare method; only login is exercised here to prove RU params.
-	if _, err := client.Login(context.Background()); err != nil {
+	if _, err := client.Sync(context.Background(), 1); err != nil {
 		t.Fatal(err)
 	}
 }
