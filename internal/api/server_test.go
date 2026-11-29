@@ -1,0 +1,107 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func fakeServer(t *testing.T, logins *int32) *httptest.Server {
+	t.Helper()
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/api/account/login", func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(logins, 1)
+		_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "resp": map[string]any{
+			"user_id": "u1", "role_id": "r1",
+			"roles": []any{map[string]any{"role_id": "r2", "role_name": "Partner"}},
+		}})
+	})
+	mux.HandleFunc("/v1/api/bodyIndex/bodyIndexList", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "resp": map[string]any{
+			"records":  []any{map[string]any{"bodyTime": fmt.Sprint(time.Now().Unix() - 60), "weight": 70, "body_fat": 20}},
+			"continue": false,
+		}})
+	})
+	mux.HandleFunc("/v1/api/bloodPressure/pressuresDataList", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "resp": map[string]any{"records": []any{}, "continue": false}})
+	})
+	return httptest.NewServer(mux)
+}
+
+func testServer(t *testing.T) (*Server, string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "config.json")
+	t.Setenv("PICOOC_CONFIG", path)
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return NewWithConfig(nil, cfg), path
+}
+
+func TestSetupAndAuthStatus(t *testing.T) {
+	var logins int32
+	srv := fakeServer(t, &logins)
+	defer srv.Close()
+	t.Setenv("PICOOC_API_BASE", srv.URL+"/v1/api")
+	server, path := testServer(t)
+	profile, err := server.Setup(context.Background(), SetupInput{Email: "user@example.com", Password: "secret", Region: "intl"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if profile.UserID != "u1" || profile.RoleID != "r1" || len(profile.Roles) != 2 {
+		t.Fatalf("profile = %+v", profile)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("mode = %v", info.Mode().Perm())
+	}
+	status := server.AuthStatus(context.Background())
+	if !status.Configured || !status.PasswordSet || status.Roles != 2 || status.UserID != "u1" {
+		t.Fatalf("status = %+v", status)
+	}
+	other := server.AuthStatus(WithUser(context.Background(), "other"))
+	if other.Configured || other.Profile != "other" {
+		t.Fatalf("isolation broken: %+v", other)
+	}
+}
+
+func TestSnapshotCacheAndRefresh(t *testing.T) {
+	var logins int32
+	srv := fakeServer(t, &logins)
+	defer srv.Close()
+	t.Setenv("PICOOC_API_BASE", srv.URL+"/v1/api")
+	server, _ := testServer(t)
+	if _, err := server.Setup(context.Background(), SetupInput{Email: "user@example.com", Password: "secret", Region: "intl"}); err != nil {
+		t.Fatal(err)
+	}
+	first, err := server.Snapshot(context.Background(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(first.Measurements) != 2 {
+		t.Fatalf("measurements = %d", len(first.Measurements))
+	}
+	if _, err := server.Snapshot(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+	if logins != 2 { // one in Setup, one in the first fetch
+		t.Fatalf("logins = %d, want 2", logins)
+	}
+	if _, err := server.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if logins != 3 {
+		t.Fatalf("logins = %d, want 3", logins)
+	}
+}

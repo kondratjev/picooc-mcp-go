@@ -227,12 +227,13 @@ func (s *Server) Setup(ctx context.Context, in SetupInput) (*Profile, error) {
 		name = "default"
 	}
 	deviceID := picooc.NewDeviceID()
-	client := picooc.NewClient(picooc.Credentials{Email: email, Password: password, DeviceID: deviceID, Region: region})
+	base := strings.TrimSpace(os.Getenv("PICOOC_API_BASE"))
+	client := picooc.NewClient(picooc.Credentials{Email: email, Password: password, DeviceID: deviceID, Region: region, APIBase: base})
 	session, err := client.Login(ctx)
 	if err != nil {
 		return nil, err
 	}
-	profile := &Profile{Email: email, Password: password, DeviceID: deviceID, UserID: session.UserID, RoleID: session.RoleID, Roles: session.Roles}
+	profile := &Profile{Email: email, Password: password, DeviceID: deviceID, UserID: session.UserID, RoleID: session.RoleID, Roles: session.Roles, APIBase: base}
 	if err := s.cfg.PutProfile(name, *profile); err != nil {
 		return nil, err
 	}

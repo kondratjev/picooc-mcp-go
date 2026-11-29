@@ -1,4 +1,5 @@
-picooc-mcp
+/picooc-mcp
+/picooc-probe
 dist/
 .env
 .DS_Store
