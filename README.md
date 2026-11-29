@@ -1,5 +1,10 @@
 # Picooc MCP Server (Go)
 
+[![Go](https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white)](https://go.dev)
+[![MCP](https://img.shields.io/badge/MCP-2025--06--18-6E56CF)](https://modelcontextprotocol.io)
+[![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![Tools](https://img.shields.io/badge/tools-13-blue)](README.md#tools)
+
 Read-only MCP server for the unofficial Picooc cloud API: weight, body
 composition and blood pressure across family roles.
 
@@ -35,6 +40,49 @@ PORT=8000 PICOOC_EMAIL=... PICOOC_PASSWORD=... ./picooc-mcp
 ```
 
 `X-MCP-User` selects a named profile; stdio uses `default`.
+
+## Docker
+
+```bash
+docker build -t picooc-mcp .
+docker run --rm -i \
+  -v picooc-config:/home/app/.picooc-mcp \
+  -e PICOOC_EMAIL=you@example.com -e PICOOC_PASSWORD=... -e PICOOC_REGION=intl \
+  picooc-mcp
+```
+
+HTTP mode maps port 8000:
+
+```bash
+docker run -d --name picooc-mcp -p 8000:8000 \
+  -v picooc-config:/home/app/.picooc-mcp \
+  -e PORT=8000 -e PICOOC_EMAIL=... -e PICOOC_PASSWORD=... -e PICOOC_REGION=intl \
+  picooc-mcp
+```
+
+## Self-hosted server
+
+The shared edge repository
+[mcp-edge](https://github.com/kondratjev/mcp-edge) terminates HTTPS and
+discovers this server's route from the Compose labels. Set it up once:
+
+```bash
+git clone https://github.com/kondratjev/mcp-edge.git
+cd mcp-edge
+cp .env.example .env   # DOMAIN and MCP_SECRET
+SYNC_ENV=1 VPS_SSH=user@host VPS_DIR=/opt/mcp-edge ./scripts/deploy.sh
+```
+
+Then deploy this server:
+
+```bash
+cp .env.example .env   # Picooc credentials and region
+SYNC_ENV=1 VPS_SSH=user@host VPS_DIR=/opt/picooc-mcp-go ./scripts/deploy.sh
+```
+
+The endpoint is `https://<DOMAIN>/<MCP_SECRET>/picooc/mcp`; health is
+`.../picooc/healthz`. The named `picooc-config` volume keeps credentials across
+rebuilds.
 
 ## Configuration
 
@@ -87,6 +135,9 @@ go test ./...
 go vet ./...
 go build ./...
 ```
+
+The Picooc 4.4.2 endpoint audit and the intentionally unimplemented
+read-only candidates are in [docs/api-audit.md](docs/api-audit.md).
 
 Live testing needs a Picooc account and region. The test suite must not require
 live credentials.

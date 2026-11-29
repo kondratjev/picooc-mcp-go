@@ -1,0 +1,47 @@
+version: 2
+
+project_name: picooc-mcp
+
+before:
+  hooks:
+    - go mod tidy
+
+builds:
+  - id: picooc-mcp
+    main: ./cmd/picooc-mcp
+    binary: picooc-mcp
+    goos: [darwin, linux, windows]
+    goarch: [amd64, arm64]
+    ignore:
+      - goos: windows
+        goarch: arm64
+    ldflags:
+      - -s -w -X main.version={{.Version}}
+    env:
+      - CGO_ENABLED=0
+
+archives:
+  - id: default
+    name_template: "{{ .ProjectName }}_{{ .Os }}_{{ .Arch }}"
+    format_overrides:
+      - goos: windows
+        format: zip
+
+checksum:
+  name_template: checksums.txt
+
+changelog:
+  sort: asc
+  use: github
+
+dockers:
+  - image_templates:
+      - "ghcr.io/kondratjev/picooc-mcp-go:{{ .Version }}"
+      - "ghcr.io/kondratjev/picooc-mcp-go:latest"
+    dockerfile: Dockerfile.goreleaser
+    use: buildx
+
+release:
+  github:
+    owner: kondratjev
+    name: picooc-mcp-go

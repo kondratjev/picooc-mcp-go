@@ -1,0 +1,26 @@
+services:
+  picooc:
+    build: .
+    image: picooc-mcp:latest
+    env_file: .env
+    environment:
+      PORT: "8000"
+    volumes:
+      - picooc-config:/home/app/.picooc-mcp
+    labels:
+      caddy: "{$$DOMAIN}"
+      caddy.handle_path: "/{$$MCP_SECRET}/picooc/*"
+      caddy.handle_path.0_reverse_proxy: "{{upstreams 8000}}"
+    expose:
+      - "8000"
+    networks:
+      - mcp-edge
+    restart: unless-stopped
+
+networks:
+  mcp-edge:
+    external: true
+    name: mcp-edge
+
+volumes:
+  picooc-config:

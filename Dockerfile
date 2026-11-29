@@ -7,9 +7,12 @@ ARG VERSION=dev
 RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/picooc-mcp ./cmd/picooc-mcp
 
 FROM alpine:3.21
+# Required by the MCP registry: proves this image is the published server.
+LABEL io.modelcontextprotocol.server.name="io.github.kondratjev/picooc-mcp-go"
 RUN apk add --no-cache ca-certificates tzdata && addgroup -g 10001 app && adduser -D -u 10001 -G app -h /home/app app
 COPY --from=build /out/picooc-mcp /usr/local/bin/picooc-mcp
 USER app
+ENV HOME=/home/app
 WORKDIR /home/app
 VOLUME ["/home/app/.picooc-mcp"]
 EXPOSE 8000
