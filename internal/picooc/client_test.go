@@ -185,11 +185,41 @@ func TestRUDialect(t *testing.T) {
 			writeJSON(w, map[string]any{"code": 0, "resp": map[string]any{"records": []any{}, "continue": false}})
 		})
 	}
+	mux.HandleFunc("/v1/api/bodyGirth/list", func(w http.ResponseWriter, r *http.Request) {
+		verifyRUDialect(t, r, "v1/api/bodyGirth/list")
+		writeJSON(w, map[string]any{"code": 0, "resp": []any{}})
+	})
+	mux.HandleFunc("/v1/api/analyze/bodyIndexAnalyze", func(w http.ResponseWriter, r *http.Request) {
+		verifyRUDialect(t, r, "v1/api/analyze/bodyIndexAnalyze")
+		writeJSON(w, map[string]any{"code": 0, "resp": map[string]any{"bodyAge": 30}})
+	})
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
 	client := NewClient(Credentials{Email: "user@example.com", Password: "secret", Region: "ru", APIBase: srv.URL + "/v1/api", DeviceID: "DEV"})
 	if _, err := client.Sync(context.Background(), 1); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := client.Girth(context.Background(), "r1", 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.BodyAnalysis(context.Background(), "r1", "b1"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func verifyRUDialect(t *testing.T, r *http.Request, method string) {
+	t.Helper()
+	q := r.URL.Query()
+	if q.Get("method") != method || q.Get("os") != "android" {
+		t.Errorf("ru %s params = %v", method, q)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal([]byte(q.Get("reqData")), &payload); err != nil {
+		t.Errorf("ru %s reqData: %v", method, err)
+		return
+	}
+	if payload["request"] == nil {
+		t.Errorf("ru %s missing request payload: %v", method, payload)
 	}
 }
 

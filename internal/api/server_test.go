@@ -32,6 +32,14 @@ func fakeServer(t *testing.T, logins *int32) *httptest.Server {
 	mux.HandleFunc("/v1/api/bloodPressure/pressuresDataList", func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "resp": map[string]any{"records": []any{}, "continue": false}})
 	})
+	mux.HandleFunc("/v1/api/bodyGirth/list", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "resp": []any{map[string]any{
+			"id": 1, "roleId": "r1", "type": 6, "measure": 80, "createTime": time.Now().Unix() - 60,
+		}}})
+	})
+	mux.HandleFunc("/v1/api/analyze/bodyIndexAnalyze", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "resp": map[string]any{"bodyAge": 30}})
+	})
 	return httptest.NewServer(mux)
 }
 
@@ -73,6 +81,43 @@ func TestSetupAndAuthStatus(t *testing.T) {
 	other := server.AuthStatus(WithUser(context.Background(), "other"))
 	if other.Configured || other.Profile != "other" {
 		t.Fatalf("isolation broken: %+v", other)
+	}
+}
+
+func TestSetupSaveFailureKeepsOldProfileAndClearsCaches(t *testing.T) {
+	var logins int32
+	srv := fakeServer(t, &logins)
+	defer srv.Close()
+	t.Setenv("PICOOC_API_BASE", srv.URL+"/v1/api")
+	server, path := testServer(t)
+	ctx := context.Background()
+	if _, err := server.Setup(ctx, SetupInput{Email: "old@example.com", Password: "old", Region: "intl"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := server.Snapshot(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := server.Girth(ctx, "r1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := server.Analysis(ctx, "r1", "b1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0o700); err != nil { // rename over a directory fails
+		t.Fatal(err)
+	}
+	if _, err := server.Setup(ctx, SetupInput{Email: "new@example.com", Password: "new", Region: "intl"}); err == nil {
+		t.Fatal("expected save failure")
+	}
+	profile := server.cfg.GetProfile("default")
+	if profile == nil || profile.Email != "old@example.com" {
+		t.Fatalf("profile was not rolled back: %+v", profile)
+	}
+	if len(server.girths) != 0 || len(server.analyses) != 0 {
+		t.Fatalf("caches survived replacement: girth=%d analysis=%d", len(server.girths), len(server.analyses))
 	}
 }
 

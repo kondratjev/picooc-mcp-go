@@ -369,18 +369,15 @@ func (c *Client) girthType(ctx context.Context, region Region, session *Session,
 	seen := map[string]bool{}
 	var cursor int64
 	for page := 0; page < 20; page++ {
-		params := c.params(region, "bodyGirth/list", region.AppVer)
-		params.Set("userId", session.UserID)
-		params.Set("roleId", roleID)
-		params.Set("mainRoleId", session.RoleID)
-		params.Set("isMainRole", strconv.FormatBool(roleID == session.RoleID))
-		params.Set("type", strconv.Itoa(typ))
-		params.Set("orderType", "desc")
-		params.Set("count", "40")
-		if cursor > 0 {
-			params.Set("time", strconv.FormatInt(cursor, 10))
+		requestData := map[string]any{
+			"userId": session.UserID, "roleId": roleID, "mainRoleId": session.RoleID,
+			"isMainRole": strconv.FormatBool(roleID == session.RoleID), "type": strconv.Itoa(typ),
+			"orderType": "desc", "count": "40",
 		}
-		body, err := c.get(ctx, region.Base+"/bodyGirth/list", params)
+		if cursor > 0 {
+			requestData["time"] = strconv.FormatInt(cursor, 10)
+		}
+		body, err := c.getAPI(ctx, region, "bodyGirth/list", "bodyGirth/list", requestData)
 		if err != nil {
 			return nil, err
 		}
@@ -432,7 +429,7 @@ func (c *Client) girthType(ctx context.Context, region Region, session *Session,
 		}
 		cursor = oldest
 	}
-	return out, nil
+	return nil, errors.New("picooc: body girth pagination limit reached")
 }
 
 func (c *Client) BodyAnalysis(ctx context.Context, roleID, bodyIndexID string) (map[string]any, error) {
@@ -441,13 +438,11 @@ func (c *Client) BodyAnalysis(ctx context.Context, roleID, bodyIndexID string) (
 	if err != nil {
 		return nil, err
 	}
-	params := c.params(region, "analyze/bodyIndexAnalyze", region.AppVer)
-	params.Set("userId", session.UserID)
-	params.Set("roleId", roleID)
-	params.Set("mainRoleId", session.RoleID)
-	params.Set("isMainRole", strconv.FormatBool(roleID == session.RoleID))
-	params.Set("bodyIndexId", bodyIndexID)
-	body, err := c.get(ctx, region.Base+"/analyze/bodyIndexAnalyze", params)
+	requestData := map[string]any{
+		"userId": session.UserID, "roleId": roleID, "mainRoleId": session.RoleID,
+		"isMainRole": strconv.FormatBool(roleID == session.RoleID), "bodyIndexId": bodyIndexID,
+	}
+	body, err := c.getAPI(ctx, region, "analyze/bodyIndexAnalyze", "analyze/bodyIndexAnalyze", requestData)
 	if err != nil {
 		return nil, err
 	}
@@ -583,6 +578,22 @@ func (c *Client) records(ctx context.Context, region Region, path, method, userI
 		cursor = next
 	}
 	return nil, errors.New("picooc: pagination limit reached")
+}
+
+// getAPI adds the per-request body that RU/CN endpoints expect and signs the dialect-specific method.
+func (c *Client) getAPI(ctx context.Context, region Region, path, method string, requestData map[string]any) ([]byte, error) {
+	params := c.params(region, region.MethodBase+method, region.AppVer)
+	for key, value := range requestData {
+		params.Set(key, String(value))
+	}
+	if region.ReqData {
+		requestJSON, _ := json.Marshal(requestData)
+		payload := valuesMap(params)
+		payload["request"] = string(requestJSON)
+		data, _ := json.Marshal(payload)
+		params.Set("reqData", string(data))
+	}
+	return c.get(ctx, region.Base+"/"+path, params)
 }
 
 func (c *Client) get(ctx context.Context, endpoint string, params url.Values) ([]byte, error) {

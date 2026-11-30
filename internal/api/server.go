@@ -201,6 +201,21 @@ func (s *Server) clearGirth(name string) {
 	}
 }
 
+func (s *Server) clearProfile(name string) {
+	state := s.state(name)
+	state.mu.Lock()
+	state.snapshot, state.fetchedAt, state.lastErr = nil, time.Time{}, ""
+	state.mu.Unlock()
+	s.clearGirth(name)
+	s.analysisMu.Lock()
+	defer s.analysisMu.Unlock()
+	for key := range s.analyses {
+		if strings.HasPrefix(key, name+"|") {
+			delete(s.analyses, key)
+		}
+	}
+}
+
 func (s *Server) Girth(ctx context.Context, roleID string) (*picooc.GirthResult, error) {
 	name := UserID(ctx)
 	if name == "" {
@@ -330,6 +345,9 @@ func (s *Server) Setup(ctx context.Context, in SetupInput) (*Profile, error) {
 		return nil, err
 	}
 	profile := &Profile{Email: email, Password: password, DeviceID: deviceID, UserID: session.UserID, RoleID: session.RoleID, Roles: session.Roles, APIBase: base}
+	oldProfile := s.cfg.GetProfile(name)
+	oldRegion, _ := s.configSnapshot()
+	s.clearProfile(name)
 	if err := s.cfg.PutProfile(name, *profile); err != nil {
 		return nil, err
 	}
@@ -337,20 +355,16 @@ func (s *Server) Setup(ctx context.Context, in SetupInput) (*Profile, error) {
 	s.cfg.Region = region
 	s.cfgMu.Unlock()
 	if err := s.cfg.Save(); err != nil {
+		if oldProfile != nil {
+			_ = s.cfg.PutProfile(name, *oldProfile)
+		} else {
+			s.cfg.DeleteProfile(name)
+		}
+		s.cfgMu.Lock()
+		s.cfg.Region = oldRegion
+		s.cfgMu.Unlock()
 		return nil, err
 	}
-	state := s.state(name)
-	state.mu.Lock()
-	state.snapshot, state.fetchedAt, state.lastErr = nil, time.Time{}, ""
-	state.mu.Unlock()
-	s.clearGirth(name)
-	s.analysisMu.Lock()
-	for key := range s.analyses {
-		if strings.HasPrefix(key, name+"|") {
-			delete(s.analyses, key)
-		}
-	}
-	s.analysisMu.Unlock()
 	return profile, nil
 }
 
@@ -529,6 +543,12 @@ func (c *Config) PutProfile(name string, profile Profile) error {
 	}
 	c.Profiles[name] = profile
 	return nil
+}
+
+func (c *Config) DeleteProfile(name string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.Profiles, name)
 }
 
 func (c *Config) Save() error {
