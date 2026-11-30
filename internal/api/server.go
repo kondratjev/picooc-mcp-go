@@ -19,10 +19,22 @@ import (
 )
 
 const (
-	defaultCacheTTL = 5 * time.Minute
-	configDirName   = ".picooc-mcp"
-	configFileName  = "config.json"
+	defaultCacheTTL  = 5 * time.Minute
+	girthCacheTTL    = 5 * time.Minute
+	analysisCacheTTL = 24 * time.Hour
+	configDirName    = ".picooc-mcp"
+	configFileName   = "config.json"
 )
+
+type girthCacheEntry struct {
+	result *picooc.GirthResult
+	at     time.Time
+}
+
+type analysisCacheEntry struct {
+	data map[string]any
+	at   time.Time
+}
 
 type Profile struct {
 	Email    string        `json:"email,omitempty"`
@@ -85,12 +97,16 @@ type accountState struct {
 }
 
 type Server struct {
-	mcp      *mcp.Server
-	cfg      *Config
-	cfgMu    sync.Mutex
-	statesMu sync.Mutex
-	states   map[string]*accountState
-	cacheTTL time.Duration
+	mcp        *mcp.Server
+	cfg        *Config
+	cfgMu      sync.Mutex
+	statesMu   sync.Mutex
+	states     map[string]*accountState
+	cacheTTL   time.Duration
+	girthMu    sync.Mutex
+	girths     map[string]girthCacheEntry
+	analysisMu sync.Mutex
+	analyses   map[string]analysisCacheEntry
 }
 
 func New(ms *mcp.Server) (*Server, error) {
@@ -108,7 +124,10 @@ func NewWithConfig(ms *mcp.Server, cfg *Config) *Server {
 			ttl = value
 		}
 	}
-	return &Server{mcp: ms, cfg: cfg, states: map[string]*accountState{}, cacheTTL: ttl}
+	return &Server{
+		mcp: ms, cfg: cfg, states: map[string]*accountState{}, cacheTTL: ttl,
+		girths: map[string]girthCacheEntry{}, analyses: map[string]analysisCacheEntry{},
+	}
 }
 
 func (s *Server) MCP() *mcp.Server { return s.mcp }
@@ -164,7 +183,84 @@ func (s *Server) Snapshot(ctx context.Context, refresh bool) (*picooc.Snapshot, 
 }
 
 func (s *Server) Refresh(ctx context.Context) (*picooc.Snapshot, error) {
+	name := UserID(ctx)
+	if name == "" {
+		name = "default"
+	}
+	s.clearGirth(name)
 	return s.Snapshot(ctx, true)
+}
+
+func (s *Server) clearGirth(name string) {
+	s.girthMu.Lock()
+	defer s.girthMu.Unlock()
+	for key := range s.girths {
+		if strings.HasPrefix(key, name+"|") {
+			delete(s.girths, key)
+		}
+	}
+}
+
+func (s *Server) Girth(ctx context.Context, roleID string) (*picooc.GirthResult, error) {
+	name := UserID(ctx)
+	if name == "" {
+		name = "default"
+	}
+	region, days := s.configSnapshot()
+	key := fmt.Sprintf("%s|%s|%d", name, roleID, days)
+	s.girthMu.Lock()
+	if entry, ok := s.girths[key]; ok && time.Since(entry.at) < girthCacheTTL {
+		s.girthMu.Unlock()
+		return entry.result, nil
+	}
+	s.girthMu.Unlock()
+	profile := s.cfg.GetProfile(name)
+	if profile == nil {
+		return nil, fmt.Errorf("profile %q is not configured", name)
+	}
+	client := picooc.NewClient(picooc.Credentials{
+		Email: profile.Email, Password: profile.Password, DeviceID: profile.DeviceID,
+		Region: region, APIBase: profile.APIBase, AppVer: profile.AppVer, LoginVer: profile.LoginVer,
+	})
+	result, err := client.Girth(ctx, roleID, days)
+	if err != nil {
+		return nil, err
+	}
+	s.girthMu.Lock()
+	s.girths[key] = girthCacheEntry{result: result, at: time.Now()}
+	s.girthMu.Unlock()
+	return result, nil
+}
+
+func (s *Server) Analysis(ctx context.Context, roleID, bodyIndexID string) (map[string]any, error) {
+	name := UserID(ctx)
+	if name == "" {
+		name = "default"
+	}
+	key := name + "|" + roleID + "|" + bodyIndexID
+	s.analysisMu.Lock()
+	if entry, ok := s.analyses[key]; ok && time.Since(entry.at) < analysisCacheTTL {
+		s.analysisMu.Unlock()
+		return entry.data, nil
+	}
+	s.analysisMu.Unlock()
+	region, _ := s.configSnapshot()
+	profile := s.cfg.GetProfile(name)
+	if profile == nil {
+		return nil, fmt.Errorf("profile %q is not configured", name)
+	}
+	client := picooc.NewClient(picooc.Credentials{
+		Email: profile.Email, Password: profile.Password, DeviceID: profile.DeviceID,
+		Region: region, APIBase: profile.APIBase, AppVer: profile.AppVer, LoginVer: profile.LoginVer,
+	})
+	data, err := client.BodyAnalysis(ctx, roleID, bodyIndexID)
+	if err != nil {
+		return nil, err
+	}
+	s.analysisMu.Lock()
+	s.analyses[key] = analysisCacheEntry{data: data, at: time.Now()}
+	s.analysisMu.Unlock()
+	return data, nil
 }
 
 func (s *Server) fetch(ctx context.Context, name string) (*picooc.Snapshot, error) {
@@ -247,6 +343,14 @@ func (s *Server) Setup(ctx context.Context, in SetupInput) (*Profile, error) {
 	state.mu.Lock()
 	state.snapshot, state.fetchedAt, state.lastErr = nil, time.Time{}, ""
 	state.mu.Unlock()
+	s.clearGirth(name)
+	s.analysisMu.Lock()
+	for key := range s.analyses {
+		if strings.HasPrefix(key, name+"|") {
+			delete(s.analyses, key)
+		}
+	}
+	s.analysisMu.Unlock()
 	return profile, nil
 }
 

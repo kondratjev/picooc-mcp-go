@@ -22,6 +22,8 @@ device endpoints), not the account data API used by this server.
 | --- | --- |
 | `account/login` | `setup_credentials`, `refresh_sync` |
 | `bodyIndex/bodyIndexList` | `get_latest_measurement`, `get_measurement_history`, `get_body_composition_summary`, `get_trend`, `compare_measurements`, `get_family_overview`, `export_data` |
+| `bodyGirth/list` | `get_body_girth_history` |
+| `analyze/bodyIndexAnalyze` | `get_body_analysis` |
 | `bloodPressure/pressuresDataList` | `get_blood_pressure_history` |
 | all raw rows | `get_raw_collection` |
 
@@ -31,16 +33,13 @@ so `/raw` remains available.
 
 ## Found but not implemented
 
-- `bodyGirth/list`, `bodyGirth/latest` — 4.4.2 body-girth history. The request
-  needs a body-part `type` and uses the Flutter runtime base URL; response rows
-  are `{id, roleId, type, measure, createTime}`. A clean read-only tool would
-  need the type mapping and a live test.
+- `bodyGirth/latest` — the latest-only girth endpoint exists, but the history
+  tool already derives the latest value per body part from `bodyGirth/list`.
 - `v1/food/recognize`, diet chat/history — AI food photo recognition and a new
   diet UI. This is an upload/AI workflow, not the read-only cloud diary planned
   for this server.
-- `analyze/bodyIndexAnalyze`, `analyze/analyzeDetails` — server-side deep
-  analysis. Local composition, segmental masses and trend data are already
-  exposed; the report format is not mapped.
+- `analyze/analyzeDetails` — a second, less specific analysis endpoint. The
+  per-measurement report is served by `analyze/bodyIndexAnalyze`.
 - `dataExport/bodyIndex`, `dataExport/bloodPressure` — server-generated export.
   `export_data` already produces CSV/JSON locally.
 - baby, story, talk, contest, device OTA/binding and account-write endpoints —

@@ -83,6 +83,7 @@ type Measurement struct {
 	Impedance        float64        `json:"impedance,omitempty"`
 	MAC              string         `json:"mac,omitempty"`
 	DataSource       float64        `json:"data_source,omitempty"`
+	BodyIndexID      string         `json:"body_index_id,omitempty"`
 	Raw              map[string]any `json:"-"`
 }
 
@@ -94,6 +95,21 @@ type Pressure struct {
 	Diastolic  float64        `json:"diastolic,omitempty"`
 	Pulse      float64        `json:"pulse,omitempty"`
 	Raw        map[string]any `json:"-"`
+}
+
+type Girth struct {
+	RoleID     string         `json:"suid"`
+	RoleName   string         `json:"role_name,omitempty"`
+	Type       int            `json:"type"`
+	Part       string         `json:"part"`
+	MeasuredAt time.Time      `json:"measured_at"`
+	MeasureCM  float64        `json:"measure_cm"`
+	Raw        map[string]any `json:"-"`
+}
+
+type GirthResult struct {
+	Rows   []Girth           `json:"rows"`
+	Errors map[string]string `json:"errors,omitempty"`
 }
 
 type Snapshot struct {
@@ -320,6 +336,205 @@ func (c *Client) Sync(ctx context.Context, days int) (*Snapshot, error) {
 	return snapshot, nil
 }
 
+func (c *Client) Girth(ctx context.Context, roleID string, days int) (*GirthResult, error) {
+	region := c.region()
+	session, err := c.Login(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if days <= 0 {
+		days = DefaultDays
+	}
+	cutoff := time.Now().UTC().AddDate(0, 0, -days)
+	result := &GirthResult{Errors: map[string]string{}}
+	for typ := 1; typ <= 12; typ++ {
+		rows, err := c.girthType(ctx, region, &session, roleID, typ, cutoff)
+		if err != nil {
+			result.Errors[GirthPartName(typ)] = err.Error()
+			continue
+		}
+		result.Rows = append(result.Rows, rows...)
+	}
+	if len(result.Errors) == 12 {
+		return nil, fmt.Errorf("picooc: body girth unavailable: %s", result.Errors[GirthPartName(1)])
+	}
+	sort.Slice(result.Rows, func(i, j int) bool {
+		return result.Rows[i].MeasuredAt.After(result.Rows[j].MeasuredAt)
+	})
+	return result, nil
+}
+
+func (c *Client) girthType(ctx context.Context, region Region, session *Session, roleID string, typ int, cutoff time.Time) ([]Girth, error) {
+	var out []Girth
+	seen := map[string]bool{}
+	var cursor int64
+	for page := 0; page < 20; page++ {
+		params := c.params(region, "bodyGirth/list", region.AppVer)
+		params.Set("userId", session.UserID)
+		params.Set("roleId", roleID)
+		params.Set("mainRoleId", session.RoleID)
+		params.Set("isMainRole", strconv.FormatBool(roleID == session.RoleID))
+		params.Set("type", strconv.Itoa(typ))
+		params.Set("orderType", "desc")
+		params.Set("count", "40")
+		if cursor > 0 {
+			params.Set("time", strconv.FormatInt(cursor, 10))
+		}
+		body, err := c.get(ctx, region.Base+"/bodyGirth/list", params)
+		if err != nil {
+			return nil, err
+		}
+		envelope, err := decodeEnvelope(body)
+		if err != nil {
+			return nil, err
+		}
+		if err := envelopeError(envelope); err != nil {
+			return nil, err
+		}
+		rows := responseRows(envelope["resp"])
+		if len(rows) == 0 {
+			return out, nil
+		}
+		added := 0
+		for _, raw := range rows {
+			row, ok := raw.(map[string]any)
+			if !ok {
+				continue
+			}
+			item, ok := parseGirth(row, roleID, GirthPartName(typ))
+			if !ok {
+				continue
+			}
+			key := fmt.Sprintf("%d|%d|%s", typ, item.MeasuredAt.Unix(), strconv.FormatFloat(item.MeasureCM, 'f', -1, 64))
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			added++
+			if !item.MeasuredAt.Before(cutoff) {
+				out = append(out, item)
+			}
+		}
+		if len(rows) < 40 || added == 0 {
+			return out, nil
+		}
+		var oldest int64
+		for _, raw := range rows {
+			row, _ := raw.(map[string]any)
+			if at, ok := ParseTime(firstValue(row, "createTime", "create_time", "time")); ok {
+				if oldest == 0 || at.Unix() < oldest {
+					oldest = at.Unix()
+				}
+			}
+		}
+		if oldest == 0 || oldest == cursor {
+			return out, nil
+		}
+		cursor = oldest
+	}
+	return out, nil
+}
+
+func (c *Client) BodyAnalysis(ctx context.Context, roleID, bodyIndexID string) (map[string]any, error) {
+	region := c.region()
+	session, err := c.Login(ctx)
+	if err != nil {
+		return nil, err
+	}
+	params := c.params(region, "analyze/bodyIndexAnalyze", region.AppVer)
+	params.Set("userId", session.UserID)
+	params.Set("roleId", roleID)
+	params.Set("mainRoleId", session.RoleID)
+	params.Set("isMainRole", strconv.FormatBool(roleID == session.RoleID))
+	params.Set("bodyIndexId", bodyIndexID)
+	body, err := c.get(ctx, region.Base+"/analyze/bodyIndexAnalyze", params)
+	if err != nil {
+		return nil, err
+	}
+	envelope, err := decodeEnvelope(body)
+	if err != nil {
+		return nil, err
+	}
+	if err := envelopeError(envelope); err != nil {
+		return nil, err
+	}
+	if resp, ok := envelope["resp"].(map[string]any); ok {
+		return resp, nil
+	}
+	return envelope, nil
+}
+
+func GirthPartName(typ int) string {
+	switch typ {
+	case 1:
+		return "shoulder_width"
+	case 2:
+		return "upper_bust"
+	case 3:
+		return "lower_bust"
+	case 4:
+		return "upper_arm_left"
+	case 5:
+		return "upper_arm_right"
+	case 6:
+		return "waist"
+	case 7:
+		return "hip_girth"
+	case 8:
+		return "hip"
+	case 9:
+		return "thigh_left"
+	case 10:
+		return "thigh_right"
+	case 11:
+		return "calf_left"
+	case 12:
+		return "calf_right"
+	}
+	return "unknown_" + strconv.Itoa(typ)
+}
+
+func responseRows(value any) []any {
+	if rows, ok := value.([]any); ok {
+		return rows
+	}
+	if object, ok := value.(map[string]any); ok {
+		return listValue(firstValue(object, "records", "list", "items", "data"))
+	}
+	return nil
+}
+
+func parseGirth(row map[string]any, roleID, part string) (Girth, bool) {
+	if Number(row["is_del"]) != 0 || Number(row["abnormal_flag"]) != 0 {
+		return Girth{}, false
+	}
+	at, ok := ParseTime(firstValue(row, "createTime", "create_time", "time", "measureTime"))
+	if !ok {
+		return Girth{}, false
+	}
+	measure := Number(firstValue(row, "measure", "value", "girth"))
+	if measure <= 0 {
+		return Girth{}, false
+	}
+	typ := int(Number(firstValue(row, "type")))
+	if typ <= 0 {
+		typ = girthTypeFromPart(part)
+	}
+	return Girth{
+		RoleID: roleID, Type: typ, Part: part,
+		MeasuredAt: at, MeasureCM: measure, Raw: row,
+	}, true
+}
+
+func girthTypeFromPart(part string) int {
+	for typ := 1; typ <= 12; typ++ {
+		if GirthPartName(typ) == part {
+			return typ
+		}
+	}
+	return 0
+}
+
 func (c *Client) records(ctx context.Context, region Region, path, method, userID, roleID string) ([]map[string]any, error) {
 	cursor := time.Now().Unix()
 	var rows []map[string]any
@@ -478,7 +693,8 @@ func parseMeasurement(row map[string]any, roleID, roleName string) (Measurement,
 		PhysiqueRating:   Number(firstValue(row, "physique_rating", "physiqueRating")),
 		Impedance:        Number(firstValue(row, "electric_resistance", "impedance")),
 		MAC:              String(row["mac"]), DataSource: Number(row["data_sources"]),
-		Raw: row,
+		BodyIndexID: String(firstValue(row, "body_index_id", "bodyIndexId", "server_id", "serverId")),
+		Raw:         row,
 	}, true
 }
 

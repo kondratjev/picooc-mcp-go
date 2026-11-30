@@ -35,6 +35,7 @@ func bind[In, Out any](s *api.Server, fn func(*api.Server, context.Context, *mcp
 func RegisterAll(s *api.Server) {
 	registerAuth(s)
 	registerMeasurements(s)
+	registerGirth(s)
 	registerAnalytics(s)
 	registerPressure(s)
 	registerRaw(s)

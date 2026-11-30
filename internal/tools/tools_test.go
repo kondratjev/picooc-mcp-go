@@ -28,8 +28,18 @@ func toolSession(t *testing.T) *mcp.ClientSession {
 			}}
 		case "/v1/api/bodyIndex/bodyIndexList":
 			payload = map[string]any{"code": 0, "resp": map[string]any{
-				"records":  []any{map[string]any{"bodyTime": fmt.Sprint(time.Now().Unix() - 60), "weight": 70, "body_fat": 20}},
+				"records":  []any{map[string]any{"bodyTime": fmt.Sprint(time.Now().Unix() - 60), "weight": 70, "body_fat": 20, "body_index_id": "b1"}},
 				"continue": false,
+			}}
+		case "/v1/api/bodyGirth/list":
+			payload = map[string]any{"code": 0, "resp": []any{}}
+			if r.URL.Query().Get("type") == "6" {
+				payload["resp"] = []any{map[string]any{"id": 1, "type": 6, "measure": 80.5, "createTime": time.Now().Unix() - 60}}
+			}
+		case "/v1/api/analyze/bodyIndexAnalyze":
+			payload = map[string]any{"code": 0, "resp": map[string]any{
+				"bodyAge": 30, "firstDay": false,
+				"reports": map[string]any{"bodyType": 2, "score": "80", "iconString": "balanced"},
 			}}
 		default:
 			payload = map[string]any{"code": 0, "resp": map[string]any{"records": []any{}, "continue": false}}
@@ -97,5 +107,17 @@ func TestLatestMeasurement(t *testing.T) {
 	body := call(t, session, "get_latest_measurement", map[string]any{})
 	if !strings.Contains(body, `"weight_kg":70`) || !strings.Contains(body, `"body_fat_pct":20`) {
 		t.Fatalf("latest = %s", body)
+	}
+}
+
+func TestGirthAndAnalysis(t *testing.T) {
+	session := toolSession(t)
+	body := call(t, session, "get_body_girth_history", map[string]any{})
+	if !strings.Contains(body, `"part":"waist"`) || !strings.Contains(body, `"measure_cm":80.5`) {
+		t.Fatalf("girth = %s", body)
+	}
+	body = call(t, session, "get_body_analysis", map[string]any{})
+	if !strings.Contains(body, `"body_index_id":"b1"`) || !strings.Contains(body, `"bodyAge":30`) {
+		t.Fatalf("analysis = %s", body)
 	}
 }

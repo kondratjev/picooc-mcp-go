@@ -20,7 +20,7 @@ var version = "dev"
 const instructions = `Picooc MCP server reads weight, body-composition and blood-pressure data from the unofficial Picooc clouds.
 
 1. SETUP: call check_auth_status first. If no account is configured, call setup_credentials with the Picooc email, password and region (intl, ru or cn). Credentials persist in ~/.picooc-mcp/config.json; the password is stored only in that 0600 file.
-2. READ: list_users shows family roles; get_latest_measurement, get_measurement_history, get_body_composition_summary, get_trend, compare_measurements, get_family_overview, get_blood_pressure_history and get_raw_collection cover the data. export_data writes CSV or JSON.
+2. READ: list_users shows family roles; get_latest_measurement, get_measurement_history, get_body_girth_history, get_body_composition_summary, get_trend, compare_measurements, get_family_overview, get_blood_pressure_history and get_raw_collection cover the data. get_body_analysis returns the Picooc server report; export_data writes CSV or JSON.
 3. SYNC: the first read logs in and downloads the configured history window (default 2200 days). Snapshots are cached for five minutes; refresh_sync forces a fresh download.
 
 Picooc has no public developer API. Read-only tools never write to Picooc. Weights are kg, heights cm, body composition percent. Over HTTP, X-MCP-User selects the profile; stdio uses "default". Every tool except setup_credentials is read-only.`

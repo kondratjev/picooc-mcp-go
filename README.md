@@ -3,10 +3,11 @@
 [![Go](https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white)](https://go.dev)
 [![MCP](https://img.shields.io/badge/MCP-2025--06--18-6E56CF)](https://modelcontextprotocol.io)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![Tools](https://img.shields.io/badge/tools-13-blue)](README.md#tools)
+[![Tools](https://img.shields.io/badge/tools-15-blue)](README.md#tools)
 
 Read-only MCP server for the unofficial Picooc cloud API: weight, body
-composition and blood pressure across family roles.
+composition, body girth, blood pressure and server body reports across family
+roles.
 
 This is not an official Picooc server. The private API can change at any time.
 The server never writes measurements, users or devices.
@@ -113,6 +114,8 @@ All tools are read-only except `setup_credentials`.
 | `list_users` | Family roles/profiles |
 | `get_latest_measurement` | Latest body composition |
 | `get_measurement_history` | History by role and time |
+| `get_body_girth_history` | Waist, chest, hip, arms, thighs, calves |
+| `get_body_analysis` | Server body report: type, score, BMI report, advice |
 | `get_body_composition_summary` | Latest, min/max/average, deltas |
 | `get_trend` | Weekly trend and kg/week slope |
 | `compare_measurements` | Two points in time with deltas |
@@ -127,6 +130,10 @@ All tools are read-only except `setup_credentials`.
 Responses are recursively redacted for `password`, `sign`, `push_token`,
 `token`, `access_token`, `refresh_token`, cookies and authorization headers.
 URLs and request bodies are never logged. HTTP requests use TLS.
+
+Snapshots are cached for five minutes; body-girth results for five minutes and
+server body reports for 24 hours. `refresh_sync` clears the snapshot and girth
+caches.
 
 ## Development
 

@@ -30,8 +30,8 @@ func TestBuildServerTools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(result.Tools) != 13 {
-		t.Fatalf("tools = %d, want 13", len(result.Tools))
+	if len(result.Tools) != 15 {
+		t.Fatalf("tools = %d, want 15", len(result.Tools))
 	}
 	seen := map[string]bool{}
 	for _, tool := range result.Tools {
@@ -44,7 +44,7 @@ func TestBuildServerTools(t *testing.T) {
 			t.Fatalf("%s must be read-only", tool.Name)
 		}
 	}
-	for _, name := range []string{"check_auth_status", "list_users", "get_latest_measurement", "refresh_sync", "export_data"} {
+	for _, name := range []string{"check_auth_status", "list_users", "get_latest_measurement", "get_body_girth_history", "get_body_analysis", "refresh_sync", "export_data"} {
 		if !seen[name] {
 			t.Fatalf("missing tool %s", name)
 		}
