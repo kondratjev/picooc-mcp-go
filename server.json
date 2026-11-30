@@ -7,11 +7,11 @@
     "url": "https://github.com/kondratjev/picooc-mcp-go",
     "source": "github"
   },
-  "version": "0.1.0",
+  "version": "0.2.0",
   "packages": [
     {
       "registryType": "oci",
-      "identifier": "ghcr.io/kondratjev/picooc-mcp-go:0.1.0",
+      "identifier": "ghcr.io/kondratjev/picooc-mcp-go:0.2.0",
       "runtimeHint": "docker",
       "transport": {
         "type": "stdio"
