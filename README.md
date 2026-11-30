@@ -88,7 +88,9 @@ rebuilds.
 ## Configuration
 
 `~/.picooc-mcp/config.json`, directory `0700`, file `0600`. The password is
-stored there in plaintext because Picooc has no token and a relogin needs it.
+needed for relogin because Picooc has no refresh token. Set
+`PICOOC_CONFIG_KEY` (or `PICOOC_CONFIG_KEY_FILE`) to encrypt it and the saved
+role/session fields with AES-256-GCM; without a key the file stays plaintext.
 
 Environment:
 
@@ -101,6 +103,8 @@ Environment:
 | `PICOOC_HISTORY_DAYS` | Sync window | `2200` |
 | `PICOOC_CACHE_TTL` | Snapshot cache TTL | `5m` |
 | `PICOOC_CONFIG` | Alternate config path | `~/.picooc-mcp/config.json` |
+| `PICOOC_CONFIG_KEY` | Encrypt saved secrets at rest | empty |
+| `PICOOC_CONFIG_KEY_FILE` | Read the key from a file | empty |
 | `PORT` | Serve HTTP instead of stdio | empty |
 
 ## Tools

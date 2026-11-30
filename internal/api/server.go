@@ -53,6 +53,7 @@ type Config struct {
 	HistoryDays int                `json:"historyDays"`
 	Profiles    map[string]Profile `json:"profiles"`
 	path        string
+	key         []byte
 	mu          sync.Mutex
 	raw         map[string]json.RawMessage
 }
@@ -476,7 +477,11 @@ func Path() string {
 
 func Load() (*Config, error) {
 	path := Path()
-	cfg := &Config{Region: picooc.DefaultRegion, HistoryDays: picooc.DefaultDays, Profiles: map[string]Profile{}, path: path, raw: map[string]json.RawMessage{}}
+	key, err := configKey()
+	if err != nil {
+		return nil, err
+	}
+	cfg := &Config{Region: picooc.DefaultRegion, HistoryDays: picooc.DefaultDays, Profiles: map[string]Profile{}, path: path, key: key, raw: map[string]json.RawMessage{}}
 	if data, err := os.ReadFile(path); err == nil {
 		if err := json.Unmarshal(data, &cfg.raw); err != nil {
 			return nil, fmt.Errorf("read config: %w", err)
@@ -496,6 +501,9 @@ func Load() (*Config, error) {
 	}
 	if cfg.Profiles == nil {
 		cfg.Profiles = map[string]Profile{}
+	}
+	if err := openProfiles(cfg.Profiles, cfg.key); err != nil {
+		return nil, fmt.Errorf("decrypt config: %w", err)
 	}
 	if region := strings.TrimSpace(os.Getenv("PICOOC_REGION")); region != "" {
 		cfg.Region = strings.ToLower(region)
@@ -557,7 +565,11 @@ func (c *Config) Save() error {
 	if c.raw == nil {
 		c.raw = map[string]json.RawMessage{}
 	}
-	for key, value := range map[string]any{"region": c.Region, "historyDays": c.HistoryDays, "profiles": c.Profiles} {
+	profiles, err := sealProfiles(c.Profiles, c.key)
+	if err != nil {
+		return err
+	}
+	for key, value := range map[string]any{"region": c.Region, "historyDays": c.HistoryDays, "profiles": profiles} {
 		data, err := json.Marshal(value)
 		if err != nil {
 			return err

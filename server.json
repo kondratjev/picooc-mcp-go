@@ -31,6 +31,13 @@
           "format": "string"
         },
         {
+          "name": "PICOOC_CONFIG_KEY",
+          "description": "Encrypt saved secrets with AES-256-GCM",
+          "isRequired": false,
+          "isSecret": true,
+          "format": "string"
+        },
+        {
           "name": "PICOOC_REGION",
           "description": "intl (default), ru, or cn",
           "isRequired": false,
