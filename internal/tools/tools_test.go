@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/kondratjev/picooc-mcp-go/internal/api"
+	"github.com/kondratjev/picooc-mcp-go/internal/config"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -48,7 +49,7 @@ func toolSession(t *testing.T) *mcp.ClientSession {
 	}))
 	t.Cleanup(srv.Close)
 	t.Setenv("PICOOC_API_BASE", srv.URL+"/v1/api")
-	cfg, err := api.Load()
+	cfg, err := config.Load()
 	if err != nil {
 		t.Fatal(err)
 	}
