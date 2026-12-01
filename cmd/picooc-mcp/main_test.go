@@ -65,3 +65,50 @@ func TestHealthz(t *testing.T) {
 		t.Fatalf("body = %v", body)
 	}
 }
+
+type headerTransport struct {
+	header http.Header
+}
+
+func (t headerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	for key, values := range t.header {
+		req.Header[key] = values
+	}
+	return http.DefaultTransport.RoundTrip(req)
+}
+
+func TestMCPHandlerStreamableHTTPAndUserHeader(t *testing.T) {
+	t.Setenv("PICOOC_CONFIG", filepath.Join(t.TempDir(), "config.json"))
+	server, err := buildServer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	httpServer := httptest.NewServer(mcpHandler(server))
+	defer httpServer.Close()
+	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, nil)
+	transport := &mcp.StreamableClientTransport{
+		Endpoint:             httpServer.URL,
+		HTTPClient:           &http.Client{Transport: headerTransport{header: http.Header{"X-Mcp-User": {"alice"}}}},
+		DisableStandaloneSSE: true,
+	}
+	session, err := client.Connect(context.Background(), transport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "check_auth_status", Arguments: json.RawMessage(`{}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := result.Content[0].(*mcp.TextContent).Text
+	var status struct {
+		Profile    string `json:"profile"`
+		Configured bool   `json:"configured"`
+	}
+	if err := json.Unmarshal([]byte(text), &status); err != nil {
+		t.Fatalf("status %q: %v", text, err)
+	}
+	if status.Profile != "alice" || status.Configured {
+		t.Fatalf("status = %+v", status)
+	}
+}

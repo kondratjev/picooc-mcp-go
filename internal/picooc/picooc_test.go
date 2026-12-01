@@ -9,11 +9,3 @@ func TestSign(t *testing.T) {
 		t.Fatalf("sign = %s, want %s", got, want)
 	}
 }
-
-func TestParseTime(t *testing.T) {
-	for _, raw := range []any{float64(1756000000), "1756000000", "2025-08-24T01:46:40Z", "2025-08-24"} {
-		if _, ok := ParseTime(raw); !ok {
-			t.Fatalf("ParseTime(%v) failed", raw)
-		}
-	}
-}

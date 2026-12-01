@@ -8,11 +8,13 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/kondratjev/picooc-mcp-go/internal/config"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func fakeServer(t *testing.T, logins *int32) *httptest.Server {
@@ -150,5 +152,59 @@ func TestSnapshotCacheAndRefresh(t *testing.T) {
 	}
 	if logins != 3 {
 		t.Fatalf("logins = %d, want 3", logins)
+	}
+}
+
+func TestErrorResult(t *testing.T) {
+	t.Run("with hint", func(t *testing.T) {
+		result, _, err := ErrorResult("invalid_time", "bad since", "Use RFC3339.")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !result.IsError {
+			t.Fatal("IsError = false")
+		}
+		text := result.Content[0].(*mcp.TextContent).Text
+		var payload struct {
+			Error struct {
+				Code    string `json:"code"`
+				Message string `json:"message"`
+				Hint    string `json:"hint"`
+			} `json:"error"`
+		}
+		if err := json.Unmarshal([]byte(text), &payload); err != nil {
+			t.Fatal(err)
+		}
+		if payload.Error.Code != "invalid_time" || payload.Error.Message != "bad since" || payload.Error.Hint != "Use RFC3339." {
+			t.Fatalf("payload = %+v", payload)
+		}
+	})
+
+	t.Run("without hint", func(t *testing.T) {
+		result, _, err := ErrorResult("sync_failed", "down", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := result.Content[0].(*mcp.TextContent).Text
+		var payload map[string]map[string]string
+		if err := json.Unmarshal([]byte(text), &payload); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := payload["error"]["hint"]; ok {
+			t.Fatalf("empty hint present: %s", text)
+		}
+	})
+}
+
+func TestToolResultEncodeFailure(t *testing.T) {
+	result, _, err := ToolResult(map[string]any{"bad": make(chan int)}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.IsError {
+		t.Fatal("IsError = false")
+	}
+	if text := result.Content[0].(*mcp.TextContent).Text; !strings.Contains(text, "encode_result") {
+		t.Fatalf("text = %s", text)
 	}
 }

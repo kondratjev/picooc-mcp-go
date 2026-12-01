@@ -3,10 +3,12 @@ package picooc
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -238,5 +240,177 @@ func TestHTTPErrorAndBadJSON(t *testing.T) {
 				t.Fatal("expected error")
 			}
 		})
+	}
+}
+
+func TestSanitizeError(t *testing.T) {
+	inner := errors.New("dial tcp 10.0.0.1:443: connect: connection refused")
+	err := sanitizeError(&url.Error{Op: "Get", URL: "https://user:pass@example.test/v1/api", Err: inner})
+	if !strings.Contains(err.Error(), "Get request failed: dial tcp") {
+		t.Fatalf("sanitizeError = %q", err)
+	}
+	if strings.Contains(err.Error(), "user:pass") || strings.Contains(err.Error(), "example.test") {
+		t.Fatalf("URL leaked: %q", err)
+	}
+	plain := errors.New("plain failure")
+	if got := sanitizeError(plain); got != plain {
+		t.Fatalf("sanitizeError(plain) = %v", got)
+	}
+}
+
+func TestEnvelopeError(t *testing.T) {
+	tests := []struct {
+		name     string
+		envelope map[string]any
+		wantNil  bool
+		wantCode int
+		wantMsg  string
+	}{
+		{name: "code zero", envelope: map[string]any{"code": 0}, wantNil: true},
+		{name: "code 200", envelope: map[string]any{"code": 200}, wantNil: true},
+		{name: "message field", envelope: map[string]any{"code": 401, "message": "bad password"}, wantCode: 401, wantMsg: "bad password"},
+		{name: "msg field", envelope: map[string]any{"code": 500, "msg": "boom"}, wantCode: 500, wantMsg: "boom"},
+		{name: "code only", envelope: map[string]any{"code": 403}, wantCode: 403},
+		{name: "numeric string code", envelope: map[string]any{"code": "409", "msg": "conflict"}, wantCode: 409, wantMsg: "conflict"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := envelopeError(tt.envelope)
+			if tt.wantNil {
+				if err != nil {
+					t.Fatalf("envelopeError = %v, want nil", err)
+				}
+				return
+			}
+			var apiErr *APIError
+			if !errors.As(err, &apiErr) {
+				t.Fatalf("envelopeError = %T %v, want *APIError", err, err)
+			}
+			if apiErr.Code != tt.wantCode || apiErr.Message != tt.wantMsg {
+				t.Fatalf("APIError = %+v, want code=%d message=%q", apiErr, tt.wantCode, tt.wantMsg)
+			}
+		})
+	}
+}
+
+func TestLoginEnvelopeError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, map[string]any{"code": 401, "msg": "bad password"})
+	}))
+	defer srv.Close()
+	client := NewClient(Credentials{Email: "u", Password: "p", Region: "intl", APIBase: srv.URL, DeviceID: "D"})
+	_, err := client.Login(context.Background())
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.Code != 401 || apiErr.Message != "bad password" {
+		t.Fatalf("Login error = %T %v", err, err)
+	}
+}
+
+func TestLoginMissingIdentity(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, map[string]any{"code": 0, "resp": map[string]any{"user_id": "u1"}})
+	}))
+	defer srv.Close()
+	client := NewClient(Credentials{Email: "u", Password: "p", Region: "intl", APIBase: srv.URL, DeviceID: "D"})
+	if _, err := client.Login(context.Background()); err == nil || !strings.Contains(err.Error(), "missing user or role") {
+		t.Fatalf("Login error = %v", err)
+	}
+}
+
+func girthTestServer(t *testing.T, handler func(w http.ResponseWriter, typ string)) *httptest.Server {
+	t.Helper()
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/api/account/login", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, map[string]any{"code": 0, "resp": map[string]any{"user_id": "u1", "role_id": "r1"}})
+	})
+	mux.HandleFunc("/v1/api/bodyGirth/list", func(w http.ResponseWriter, r *http.Request) {
+		handler(w, r.URL.Query().Get("type"))
+	})
+	return httptest.NewServer(mux)
+}
+
+func TestGirthPartialUpstreamFailure(t *testing.T) {
+	srv := girthTestServer(t, func(w http.ResponseWriter, typ string) {
+		switch typ {
+		case "1":
+			writeJSON(w, map[string]any{"code": 0, "resp": []any{
+				map[string]any{"type": 1, "measure": 42, "createTime": time.Now().Unix() - 60},
+			}})
+		case "2":
+			writeJSON(w, map[string]any{"code": 500, "msg": "boom"})
+		default:
+			writeJSON(w, map[string]any{"code": 0, "resp": []any{}})
+		}
+	})
+	defer srv.Close()
+	client := NewClient(Credentials{Email: "u", Password: "p", Region: "intl", APIBase: srv.URL + "/v1/api", DeviceID: "D"})
+	result, err := client.Girth(context.Background(), "r1", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Rows) != 1 || result.Rows[0].Part != "shoulder_width" || result.Rows[0].MeasureCM != 42 {
+		t.Fatalf("rows = %+v", result.Rows)
+	}
+	if result.Errors["upper_bust"] != "picooc API error 500: boom" {
+		t.Fatalf("warnings = %+v", result.Errors)
+	}
+}
+
+func TestGirthAllPartsUnavailable(t *testing.T) {
+	srv := girthTestServer(t, func(w http.ResponseWriter, _ string) {
+		writeJSON(w, map[string]any{"code": 500, "msg": "down"})
+	})
+	defer srv.Close()
+	client := NewClient(Credentials{Email: "u", Password: "p", Region: "intl", APIBase: srv.URL + "/v1/api", DeviceID: "D"})
+	_, err := client.Girth(context.Background(), "r1", 1)
+	if err == nil || !strings.Contains(err.Error(), "body girth unavailable") {
+		t.Fatalf("Girth error = %v", err)
+	}
+}
+
+func TestGirthPaginationDeduplicates(t *testing.T) {
+	base := time.Now().Unix() - 600
+	var requests int32
+	srv := girthTestServer(t, func(w http.ResponseWriter, typ string) {
+		if typ != "1" {
+			writeJSON(w, map[string]any{"code": 0, "resp": []any{}})
+			return
+		}
+		atomic.AddInt32(&requests, 1)
+		rows := make([]any, 40)
+		for i := range rows {
+			rows[i] = map[string]any{"type": 1, "measure": 80 + i, "createTime": base - 100*int64(i)}
+		}
+		writeJSON(w, map[string]any{"code": 0, "resp": rows})
+	})
+	defer srv.Close()
+	client := NewClient(Credentials{Email: "u", Password: "p", Region: "intl", APIBase: srv.URL + "/v1/api", DeviceID: "D"})
+	result, err := client.Girth(context.Background(), "r1", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Rows) != 40 {
+		t.Fatalf("rows = %d, want 40 after dedupe", len(result.Rows))
+	}
+	if requests != 2 {
+		t.Fatalf("requests = %d, want 2 pages", requests)
+	}
+}
+
+func TestSyncNonAdvancingCursor(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/api/account/login" {
+			writeJSON(w, map[string]any{"code": 0, "resp": map[string]any{"user_id": "u1", "role_id": "r1"}})
+			return
+		}
+		writeJSON(w, map[string]any{"code": 0, "resp": map[string]any{
+			"records":  []any{map[string]any{"bodyTime": time.Now().Unix(), "weight": 70}},
+			"continue": true, "lastTime": 1,
+		}})
+	}))
+	defer srv.Close()
+	client := NewClient(Credentials{Email: "u", Password: "p", Region: "intl", APIBase: srv.URL + "/v1/api", DeviceID: "D"})
+	if _, err := client.Sync(context.Background(), 1); err == nil {
+		t.Fatal("expected non-advancing cursor error")
 	}
 }
