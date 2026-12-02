@@ -5,6 +5,7 @@
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Tools](https://img.shields.io/badge/tools-15-blue)](README.md#%EF%B8%8F-tools)
 [![Read-only](https://img.shields.io/badge/mode-read--only-2ea44f)](README.md#-security)
+[![Picooc MCP Server on Glama](https://glama.ai/mcp/servers/kondratjev/picooc-mcp-go/badges/score.svg)](https://glama.ai/mcp/servers/kondratjev/picooc-mcp-go)
 [![Listed on mcpservers.org](https://mcpservers.org/badge.svg)](https://mcpservers.org/servers/kondratjev/picooc-mcp-go)
 
 > [!IMPORTANT]
